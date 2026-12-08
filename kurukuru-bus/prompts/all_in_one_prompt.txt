@@ -1,0 +1,26 @@
+Please generate the following images one by one (one image per reply). After each image, continue with the next one automatically without asking me. Keep every character's design exactly consistent across all images.
+
+Common style for ALL images: high-quality 3D animated preschool nursery-rhyme style, soft global illumination, bright saturated colors, smooth rounded shapes, glossy big expressive eyes, subsurface scattering on skin, cinematic depth of field, Pixar-like render quality, clean, cheerful. Do not copy any existing show or character.
+
+Characters:
+- BUNNY: cute toddler bunny, white fluffy fur, long ears with pink insides, big pink glossy eyes, rosy cheeks, pink dress
+- CHICK: cute baby chick, round yellow fluffy body, small orange beak, three feather tufts on head, big brown glossy eyes, tiny wings
+- KITTEN: cute toddler kitten, orange fur with darker stripes on the forehead, big green glossy eyes, pink nose, green t-shirt
+- PIGLET: cute toddler piglet, soft pink skin, round snout, big blue glossy eyes, yellow overalls
+- BEAR: friendly bear bus driver, brown fur, light tan muzzle, big dark glossy eyes, blue driver cap with a yellow badge, light blue shirt
+
+Images:
+1. A cute but realistic yellow school bus driving on a sunny suburban street, detailed headlights, side mirrors, chrome bumpers, glass windows with reflections, folding front door, colorful houses and lawns behind, front three-quarter view, 16:9.
+2. The same yellow school bus alone, front three-quarter view, isolated on a plain white background, even studio lighting, full vehicle visible.
+3. BUNNY, full body, T-pose, front view, plain white background.
+4. CHICK, full body, T-pose, front view, plain white background.
+5. KITTEN, full body, T-pose, front view, plain white background.
+6. PIGLET, full body, T-pose, front view, plain white background.
+7. BEAR, full body, T-pose, front view, plain white background.
+8. Expression sheet of BUNNY: 8 head close-ups in a grid (neutral, blinking, big smile, laughing open mouth, surprised, singing "a", "i", "o"), white background.
+9. Expression sheet of CHICK, same layout as image 8.
+10. Expression sheet of KITTEN, same layout as image 8.
+11. Expression sheet of PIGLET, same layout as image 8.
+12. Expression sheet of BEAR, same layout as image 8.
+13. Pose sheet of all five characters: each one sitting on a bus seat, clapping, waving, and standing with arms up, white background.
+14. Final scene: BEAR driving the yellow school bus, BUNNY, CHICK, KITTEN and PIGLET smiling and singing at the windows, sunny suburban street, 16:9.
