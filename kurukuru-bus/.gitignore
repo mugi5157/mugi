@@ -4,3 +4,4 @@ out/segments/
 out/frames3d/
 out/overlay*.mov
 out/*.blend1
+out/*_preview.mp4
