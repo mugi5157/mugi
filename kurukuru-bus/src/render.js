@@ -59,6 +59,20 @@ async function renderSegment(browser, fps, f0, f1, file) {
     // YouTube thumbnail: 1280x720, < 2MB
     await ffmpeg(['-i', path.join(OUT, 'thumbnail_full.png'), '-vf', 'scale=1280:720', path.join(OUT, 'thumbnail.png')]).done;
     fs.unlinkSync(path.join(OUT, 'thumbnail_full.png'));
+  } else if (mode === 'overlay') {
+    // transparent lyrics/title layer for the 3D version -> out/overlay.mov (PNG codec, alpha)
+    const fps = parseInt(process.argv[3] || '24', 10);
+    const total = Math.round(timeline.duration * fps);
+    const page = await openPage(browser);
+    const { p, done } = ffmpeg(['-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', '-',
+      '-c:v', 'copy', path.join(OUT, 'overlay.mov')]);
+    for (let f = 0; f < total; f++) {
+      const d = await page.evaluate(t => window.renderOverlay(t), f / fps);
+      if (!p.stdin.write(dataToBuf(d))) await new Promise(r => p.stdin.once('drain', r));
+      if (f % 500 === 0) console.log(`  overlay ${f}/${total}`);
+    }
+    p.stdin.end();
+    await done;
   } else if (mode === 'video') {
     const fps = parseInt(process.argv[3] || '30', 10);
     const workers = parseInt(process.argv[4] || '4', 10);

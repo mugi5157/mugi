@@ -923,6 +923,42 @@ function renderThumb() {
   ctx.restore();
 }
 
+// ------------------------------------------------------------ overlay-only mode (for the Blender 3D version)
+// Screen positions (1920x1080) where each verse's sound word pops, matched to the 3D camera shots.
+const POP_SCREEN = { 0: [1300, 330, 175], 1: [960, 190, 470], 2: [1450, 360, 175], 3: [1350, 330, 175],
+  4: [720, 250, 175], 5: [960, 200, 200], 6: [1350, 220, 190], 7: [960, 230, 220] };
+function drawPopsScreen(t) {
+  for (const p of POPS) {
+    const age = t - p.t;
+    if (age < 0 || age > 1.1) continue;
+    const [ax, ay, spread] = POP_SCREEN[p.verse];
+    const j = p.n % 3;
+    const x = ax + (j - 1) * spread, y = ay + (j === 1 ? -40 : 0) - age * 60;
+    const s = easeOutBack(age / 0.25) * (1 - smooth(0.7, 1.1, age) * 0.3);
+    ctx.save(); ctx.globalAlpha = 1 - smooth(0.75, 1.1, age);
+    ctx.translate(x, y); ctx.rotate((j - 1) * 0.12); ctx.scale(s, s);
+    outlinedText(p.text, 0, 0, p.verse === 1 ? 104 : 96, POP_STYLE[p.verse].col, '#ffffff', 0.24);
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha = 1 - smooth(0.4, 0.9, age);
+    for (let k = 0; k < 6; k++) {
+      const a = k / 6 * TAU + p.n, d = 40 + age * 260;
+      star(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.7, 14 * (1 - age), ['#ffd93d', '#ff6b6b', '#4d96ff', '#6bcb77'][k % 4]);
+    }
+    ctx.restore();
+  }
+}
+window.renderOverlay = function (t) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  drawPopsScreen(t);
+  drawTitle(t);
+  drawEnding(t);
+  drawBadge(t);
+  drawLyrics(t);
+  transitionOverlay(t);
+  return cv.toDataURL('image/png');
+};
+
 window.init = async function (timeline) {
   TL = timeline; B = TL.beat;
   POPS = [];
