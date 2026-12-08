@@ -77,6 +77,36 @@ node render.js thumb            # thumbnail
 node render.js video 30 4       # full video (30fps, 4 parallel workers)
 ```
 
+## 4b. 3D version (Blender)
+
+Same song, lyrics, and timing as the 2D version, recreated in 3DCG.
+
+| Deliverable | File |
+|---|---|
+| 3D finished video (1080p / 24fps) | `out/kurukuru_bus_3d.mp4` |
+| Blender scene (all animation baked) | `out/kurukuru_bus_3d.blend` |
+
+```
+blender/build_scene.py    … builds the bus, characters, town, bus stop, traffic light, rain, confetti, and camera work with Python and saves the .blend
+blender/render_frames.sh  … renders every frame with Cycles (finished frames are skipped, so it resumes after an interruption)
+blender/compose.sh        … upscales the 3D frames to 1080p + composites the lyrics/title overlay + audio → mp4
+src/render.js overlay     … writes only the lyrics, title, and sound words, on a transparent background (out/overlay.mov)
+```
+
+How to rebuild (Blender 4.2 LTS):
+
+```bash
+cd kurukuru-bus
+python3 src/song.py                                    # audio + timeline
+blender -b -P blender/build_scene.py                   # → out/kurukuru_bus_3d.blend
+(cd src && node render.js overlay 24)                  # lyrics overlay
+blender/render_frames.sh /path/to/blender 2 2          # frame render
+blender/compose.sh                                     # → out/kurukuru_bus_3d.mp4
+```
+
+- The render settings are 960×540 / 8 samples + denoise, chosen to fit this cloud environment (no GPU, 4 CPU cores, about 4 seconds per frame). On a PC with a GPU, open the `.blend` and raise it to **1920×1080 / 32 samples** for noticeably better quality.
+- In Blender you can freely adjust model shapes, colors, and camera work. The bus is `BusRoot`, the characters are in the `Characters` collection, and the camera is `Cam`.
+
 ## 5. Recommended steps before release
 
 The audio is **instrumental only (the melody is played by instruments)**. Adding a vocal makes a big difference to retention.
