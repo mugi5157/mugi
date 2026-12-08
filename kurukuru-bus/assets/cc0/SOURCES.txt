@@ -1,0 +1,5 @@
+CC0 assets from Poly Haven (https://polyhaven.com), public domain (CC0 1.0):
+- sky_2k.hdr: kloofendal_48d_partly_cloudy_puresky
+- asphalt_*: asphalt_02
+- pavers_*: concrete_pavers_02
+- grass_*: leafy_grass

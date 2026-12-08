@@ -409,25 +409,109 @@ def on_sphere(r, az, el, out=0.0):
     return (rr * math.sin(az) * math.cos(el), -rr * math.cos(az) * math.cos(el), rr * math.sin(el))
 
 
-def add_face(head, coll, r, eye_el=0.08, mouth_el=-0.32, eye_az=0.36, mouth=True, prefix=""):
-    eyes = []
+def iris_mat(hexcol):
+    """big glossy cartoon eye: pupil + gradient iris + white, drawn procedurally around the eye's local -Y axis"""
+    name = "Eye_" + hexcol
+    if name in bpy.data.materials:
+        return bpy.data.materials[name]
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt_ = m.node_tree
+    b = nt_.nodes["Principled BSDF"]
+    b.inputs["Roughness"].default_value = 0.12
+    b.inputs["Coat Weight"].default_value = 1.0
+    b.inputs["Coat Roughness"].default_value = 0.03
+    b.inputs["Specular IOR Level"].default_value = 0.7
+    tc_ = nt_.nodes.new("ShaderNodeTexCoord")
+    mul = nt_.nodes.new("ShaderNodeVectorMath"); mul.operation = "MULTIPLY"; mul.inputs[1].default_value = (1, 0, 1)
+    ln = nt_.nodes.new("ShaderNodeVectorMath"); ln.operation = "LENGTH"
+    sepy = nt_.nodes.new("ShaderNodeSeparateXYZ")
+    nt_.links.new(tc_.outputs["Object"], mul.inputs[0]); nt_.links.new(mul.outputs[0], ln.inputs[0])
+    nt_.links.new(tc_.outputs["Object"], sepy.inputs[0])
+    # normalise by eye radius stored as a custom value node
+    div = nt_.nodes.new("ShaderNodeMath"); div.operation = "DIVIDE"; div.name = "EyeR"; div.inputs[1].default_value = 1.0
+    nt_.links.new(ln.outputs["Value"], div.inputs[0])
+    # back half of the eye (y > 0) is always white
+    gt = nt_.nodes.new("ShaderNodeMath"); gt.operation = "GREATER_THAN"; gt.inputs[1].default_value = 0.0
+    nt_.links.new(sepy.outputs["Y"], gt.inputs[0])
+    mx = nt_.nodes.new("ShaderNodeMath"); mx.operation = "MAXIMUM"
+    nt_.links.new(div.outputs[0], mx.inputs[0]); nt_.links.new(gt.outputs[0], mx.inputs[1])
+    rmp = nt_.nodes.new("ShaderNodeValToRGB")
+    cr = rmp.color_ramp
+    ic = srgb(hexcol)
+    dark = tuple(c * 0.35 for c in ic)
+    light = tuple(min(1, c * 1.6 + 0.08) for c in ic)
+    stops = [(0.0, (0.01, 0.01, 0.015)), (0.25, (0.01, 0.01, 0.015)), (0.27, dark), (0.42, light), (0.53, ic),
+             (0.57, (0.05, 0.04, 0.04)), (0.6, (0.95, 0.95, 0.97)), (1.0, (1, 1, 1))]
+    cr.elements[0].position = stops[0][0]; cr.elements[0].color = (*stops[0][1], 1)
+    cr.elements[1].position = stops[-1][0]; cr.elements[1].color = (*stops[-1][1], 1)
+    for pos_, col in stops[1:-1]:
+        e = cr.elements.new(pos_); e.color = (*col, 1)
+    nt_.links.new(mx.outputs[0], rmp.inputs[0])
+    nt_.links.new(rmp.outputs[0], b.inputs["Base Color"])
+    return m
+
+
+def skin_lid(head_mat):
+    return head_mat
+
+
+def add_face(head, coll, r, eye_el=0.08, mouth_el=-0.32, eye_az=0.36, mouth=True, prefix="",
+             skin=None, eye_col="#6b4226", mouth_out=0.0, brow_col="#5a3d2b"):
+    skin = skin or M["white"]
+    eyes, lids = [], []
+    re = r * 0.21
+    em = iris_mat(eye_col)
+    hi = mat("EyeHighlight", (1, 1, 1), 0.2, emit=4.0)
     for s in (-1, 1):
-        e = sphere(f"{prefix}Eye{s}", coll, r * 0.105, on_sphere(r, s * eye_az, eye_el, -r * 0.02), M["ink"],
-                   scale=(1, 0.6, 1.25), parent=head, seg=20, rings=10)
-        e.rotation_euler = (0, 0, s * eye_az)
-        sphere(f"{prefix}EyeHi{s}", coll, r * 0.035, (r * 0.04, -r * 0.09, r * 0.05), M["white"], parent=e, seg=12, rings=6)
-        eyes.append(e)
-        b = sphere(f"{prefix}Blush{s}", coll, r * 0.14, on_sphere(r, s * 0.62, -0.2, -r * 0.03), M["blush"],
+        root = empty(f"{prefix}EyeRoot{s}", coll, on_sphere(r, s * eye_az, eye_el, -re * 0.45), parent=head)
+        root.rotation_euler = (0, 0, s * 0.22)
+        e = sphere(f"{prefix}Eye{s}", coll, re, (0, 0, 0), em, scale=(1, 0.8, 1.1), parent=root, seg=32, rings=16)
+        e.active_material.node_tree.nodes["EyeR"].inputs[1].default_value = re
+        sphere(f"{prefix}EyeHi{s}", coll, re * 0.2, (re * 0.3, -re * 0.86, re * 0.36), hi, parent=root, seg=12, rings=6)
+        sphere(f"{prefix}EyeHi2{s}", coll, re * 0.1, (-re * 0.22, -re * 0.9, -re * 0.25), hi, parent=root, seg=10, rings=5)
+        # upper eyelid: a hemisphere shell that rolls down to blink / squint
+        lid = sphere(f"{prefix}Lid{s}", coll, re * 1.1, (0, 0, 0), skin, scale=(1.02, 0.84, 1.12), parent=root, seg=32, rings=16)
+        bm = bmesh.new(); bm.from_mesh(lid.data)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < -1e-4], context="VERTS")
+        bm.to_mesh(lid.data); bm.free()
+        lid.modifiers.new("solid", "SOLIDIFY").thickness = re * 0.06
+        eyes.append(root)
+        lids.append(lid)
+        b = sphere(f"{prefix}Blush{s}", coll, r * 0.14, on_sphere(r, s * 0.66, -0.22, -r * 0.03), M["blush"],
                    scale=(1, 0.35, 0.65), parent=head, seg=16, rings=8)
-        b.rotation_euler = (0, 0, s * 0.62)
+        b.rotation_euler = (0, 0, s * 0.66)
+    # eyebrows (one root so they lift together)
+    brow_root = empty(f"{prefix}Brows", coll, (0, 0, 0), parent=head)
+    bmat = mat("Brow" + brow_col, srgb(brow_col), 0.5)
+    for s in (-1, 1):
+        pts = [on_sphere(r, s * eye_az + d, eye_el + 0.5 - 0.06 * (d / 0.13) ** 2 * 1.0, r * 0.01) for d in (-0.13, -0.065, 0, 0.065, 0.13)]
+        poly_curve(f"{prefix}Brow{s}", coll, pts, r * 0.025, bmat, parent=brow_root)
+    mouth_obj = None
     if mouth:
         pts = []
         for i in range(9):
             a = lerp(-0.2, 0.2, i / 8)
             el = mouth_el - 0.07 * math.cos(math.pi * (i / 8 - 0.5))
-            pts.append(on_sphere(r, a, el, r * 0.005))
-        poly_curve(f"{prefix}Mouth", coll, pts, r * 0.028, M["ink"], parent=head)
-    return eyes
+            pts.append(on_sphere(r, a, el, r * 0.005 + mouth_out))
+        poly_curve(f"{prefix}Mouth", coll, pts, r * 0.024, M["ink"], parent=head)
+        mroot = empty(f"{prefix}MouthRoot", coll, on_sphere(r, 0, mouth_el - 0.05, mouth_out - r * 0.02), parent=head)
+        mroot.rotation_euler = (-(mouth_el - 0.05), 0, 0)
+        mouth_obj = sphere(f"{prefix}MouthOpen", coll, r * 0.17, (0, 0, 0), mat("MouthInside", srgb("#5c1d2b"), 0.6),
+                           scale=(1.25, 0.4, 0.1), parent=mroot, seg=24, rings=12)
+        sphere(f"{prefix}Tongue", coll, r * 0.11, (0, -r * 0.03, -r * 0.08), mat("Tongue", srgb("#ff7b8a"), 0.5),
+               scale=(1.1, 0.6, 0.6), parent=mouth_obj, seg=16, rings=8)
+    return dict(eyes=eyes, lids=lids, brows=brow_root, mouth=mouth_obj)
+
+
+def add_arms(root, coll, r, fur, paw, prefix, z=-0.9, length=1.0):
+    arms = []
+    for s in (-1, 1):
+        sh = empty(f"{prefix}Shoulder{s}", coll, (s * r * 0.92, -0.04, r * z), parent=root)
+        sphere(f"{prefix}UpperArm{s}", coll, r * 0.17, (0, 0, -r * 0.42 * length), fur, scale=(1, 1, 2.7 * length), parent=sh, seg=20, rings=10)
+        sphere(f"{prefix}Paw{s}", coll, r * 0.185, (0, -r * 0.02, -r * 0.88 * length), paw, scale=(1, 0.9, 1.05), parent=sh, seg=20, rings=10)
+        arms.append(sh)
+    return arms
 
 
 # ------------------------------------------------------------------ characters
@@ -448,10 +532,11 @@ def make_rabbit(name, coll, loc, parent=None, body=True):
         ear.rotation_euler = (0, s * 0.2, 0)
         sphere(name + f"EarIn{s}", coll, r * 0.16, (0, -r * 0.1, 0), M["pink_in"], scale=(0.8, 0.5, 0.85), parent=ear)
     sphere(name + "Nose", coll, r * 0.07, on_sphere(r, 0, -0.12), M["pink_in"], parent=head)
-    eyes = add_face(head, coll, r, prefix=name)
+    face = add_face(head, coll, r, prefix=name, skin=M["rabbit"], eye_col="#d2457a", brow_col="#c9a3b4")
     if body:
-        sphere(name + "Body", coll, r * 0.95, (0, 0.05, -r * 1.25), M["rabbit"], scale=(1, 0.85, 0.9), parent=root)
-    return dict(root=root, head=head, eyes=eyes)
+        sphere(name + "Body", coll, r * 0.95, (0, 0.05, -r * 1.25), mat("RabbitDress", srgb("#ff8fb8"), 0.6, sheen=0.5), scale=(1, 0.85, 0.9), parent=root)
+    arms = add_arms(root, coll, r, M["rabbit"], M["rabbit"], name)
+    return dict(root=root, head=head, arms=arms, **face)
 
 
 def make_chick(name, coll, loc, parent=None, body=True):
@@ -462,10 +547,11 @@ def make_chick(name, coll, loc, parent=None, body=True):
         t = sphere(name + f"Tuft{i}", coll, r * 0.12, (a * r * 0.6, 0, r * 1.08), M["chick"], scale=(0.7, 0.7, 1.6), parent=head)
         t.rotation_euler = (0, a, 0)
     beak = cylinder(name + "Beak", coll, r * 0.16, r * 0.3, on_sphere(r, 0, -0.18, r * 0.08), M["beak"], rot=(-math.pi / 2, 0, 0), r2=0.0, seg=16, parent=head)
-    eyes = add_face(head, coll, r, mouth=False, prefix=name)
+    face = add_face(head, coll, r, prefix=name, skin=M["chick"], eye_col="#3d2a1e", mouth_el=-0.42, brow_col="#d79a00")
     if body:
         sphere(name + "Body", coll, r * 1.0, (0, 0.05, -r * 1.2), M["chick"], scale=(1, 0.9, 0.9), parent=root)
-    return dict(root=root, head=head, eyes=eyes, beak=beak)
+    arms = add_arms(root, coll, r, M["chick"], M["chick"], name, length=0.9)
+    return dict(root=root, head=head, arms=arms, beak=beak, **face)
 
 
 def make_cat(name, coll, loc, parent=None, body=True):
@@ -479,10 +565,11 @@ def make_cat(name, coll, loc, parent=None, body=True):
     sphere(name + "Nose", coll, r * 0.06, on_sphere(r, 0, -0.12, r * 0.02), M["pink_in"], parent=head)
     for s in (-1, 1):  # stripes on the forehead
         st = sphere(name + f"Stripe{s}", coll, r * 0.08, on_sphere(r, s * 0.18, 0.62, -0.01), srgb_mat("#e98a35"), scale=(0.6, 0.5, 1.6), parent=head)
-    eyes = add_face(head, coll, r, mouth_el=-0.38, prefix=name)
+    face = add_face(head, coll, r, mouth_el=-0.4, prefix=name, skin=M["cat"], eye_col="#3aa655", mouth_out=r * 0.05, brow_col="#c4651c")
     if body:
-        sphere(name + "Body", coll, r * 0.95, (0, 0.05, -r * 1.25), M["cat"], scale=(1, 0.85, 0.9), parent=root)
-    return dict(root=root, head=head, eyes=eyes)
+        sphere(name + "Body", coll, r * 0.95, (0, 0.05, -r * 1.25), mat("CatShirt", srgb("#7bd389"), 0.6, sheen=0.5), scale=(1, 0.85, 0.9), parent=root)
+    arms = add_arms(root, coll, r, M["cat"], M["cat_light"], name)
+    return dict(root=root, head=head, arms=arms, **face)
 
 
 def srgb_mat(h):
@@ -499,10 +586,11 @@ def make_pig(name, coll, loc, parent=None, body=True):
     sn.scale = (1.15, 0.8, 1)
     for s in (-1, 1):
         sphere(name + f"Nostril{s}", coll, r * 0.05, (s * r * 0.1, 0, -r * 0.1), srgb_mat("#c4587d"), scale=(0.8, 1.3, 0.5), parent=sn)
-    eyes = add_face(head, coll, r, eye_el=0.18, mouth_el=-0.5, prefix=name)
+    face = add_face(head, coll, r, eye_el=0.2, mouth_el=-0.52, prefix=name, skin=M["pig"], eye_col="#4a7bd1", brow_col="#d97a9b")
     if body:
-        sphere(name + "Body", coll, r * 0.95, (0, 0.05, -r * 1.25), M["pig"], scale=(1, 0.85, 0.9), parent=root)
-    return dict(root=root, head=head, eyes=eyes)
+        sphere(name + "Body", coll, r * 0.95, (0, 0.05, -r * 1.25), mat("PigOveralls", srgb("#ffd166"), 0.6, sheen=0.5), scale=(1, 0.85, 0.9), parent=root)
+    arms = add_arms(root, coll, r, M["pig"], M["pig"], name)
+    return dict(root=root, head=head, arms=arms, **face)
 
 
 def make_bear(name, coll, loc, parent=None):
@@ -514,7 +602,7 @@ def make_bear(name, coll, loc, parent=None):
         sphere(name + f"EarIn{s}", coll, r * 0.16, (0, -r * 0.12, 0), M["muzzle"], scale=(1, 0.5, 1), parent=ear)
     sphere(name + "Muzzle", coll, r * 0.42, on_sphere(r, 0, -0.3, -r * 0.22), M["muzzle"], scale=(1.1, 0.8, 0.75), parent=head)
     sphere(name + "Nose", coll, r * 0.11, on_sphere(r, 0, -0.18, r * 0.12), M["ink"], scale=(1.3, 1, 0.8), parent=head)
-    eyes = add_face(head, coll, r, eye_el=0.12, mouth_el=-0.5, prefix=name)
+    face = add_face(head, coll, r, eye_el=0.14, mouth_el=-0.46, prefix=name, skin=M["bear"], eye_col="#2b1a10", mouth_out=r * 0.12, brow_col="#5a3418")
     # cap
     capc = sphere(name + "Cap", coll, r * 1.02, (0, 0.02, r * 0.18), M["cap"], scale=(1, 1, 0.75), parent=head)
     # cut the lower half of the cap
@@ -522,14 +610,12 @@ def make_bear(name, coll, loc, parent=None):
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < r * 0.25], context="VERTS")
     bm.to_mesh(capc.data); bm.free()
     capc.modifiers.new("solid", "SOLIDIFY").thickness = 0.02
-    brim = cylinder(name + "Brim", coll, r * 0.55, 0.03, (0, -r * 0.72, r * 0.42), M["cap"], rot=(0.15, 0, 0), seg=32, parent=head)
+    brim = cylinder(name + "Brim", coll, r * 0.55, 0.03, (0, -r * 0.82, r * 0.58), M["cap"], rot=(-0.25, 0, 0), seg=32, parent=head)
     brim.scale = (1.3, 0.75, 1)
     sphere(name + "Badge", coll, r * 0.13, on_sphere(r * 1.02, 0, 0.62, 0.0), M["yellow"], scale=(1, 0.4, 1), parent=head)
     body = sphere(name + "Body", coll, r * 1.05, (0, 0.05, -r * 1.35), M["shirt"], scale=(1.1, 0.85, 0.9), parent=root)
-    shoulder = empty(name + "Shoulder", coll, (r * 0.9, -0.05, -r * 0.95), parent=root)
-    arm = sphere(name + "Arm", coll, r * 0.26, (0, 0, r * 0.45), M["bear"], scale=(0.8, 0.8, 1.9), parent=shoulder)
-    sphere(name + "Paw", coll, r * 0.2, (0, 0, r * 0.95), M["muzzle"], parent=shoulder)
-    return dict(root=root, head=head, eyes=eyes, shoulder=shoulder)
+    arms = add_arms(root, coll, r, M["shirt"], M["muzzle"], name, z=-0.95, length=1.1)
+    return dict(root=root, head=head, arms=arms, **face)
 
 
 # ------------------------------------------------------------------ the bus
@@ -546,7 +632,7 @@ for p in body.data.polygons:
     p.use_smooth = True
 
 WIN_X = [-2.3, -1.4, -0.5, 0.4]
-WIN_Z0, WIN_Z1 = 2.08, 3.22
+WIN_Z0, WIN_Z1 = 2.08, 3.34
 DOOR_X = 1.33
 DRV_X = 2.38
 cut_mat = M["mint_dark"]
@@ -655,7 +741,7 @@ for y in (-0.55, 0.35):
 torus("Steering", C_BUS, 0.24, 0.035, (DRV_X + 0.3, -0.45, 2.3), M["ink"], rot=(0, math.radians(60), 0), parent=BUS_BODY)
 
 # ------------------------------------------------------------------ characters in the bus
-SEAT_Z = 2.52
+SEAT_Z = 2.7
 CHAR["bear"] = make_bear("Bear", C_CHARS, (DRV_X - 0.05, -0.45, SEAT_Z + 0.05), parent=BUS_BODY)
 CHAR["rabbit"] = make_rabbit("Rabbit", C_CHARS, (WIN_X[0], -0.3, SEAT_Z), parent=BUS_BODY)
 CHAR["chick"] = make_chick("Chick", C_CHARS, (WIN_X[1], -0.3, SEAT_Z - 0.02), parent=BUS_BODY)
@@ -964,7 +1050,15 @@ def cam_at(t):
         p_follow, t_follow, _ = shot_default(bx, t)
         return vlerp(p_follow, p2, iw), vlerp(t_follow, t2, iw), lerp(lens, l2, iw)
     v0, v1, v2, v3, v4, v5, v6 = V[0], V[1], V[2], V[3], V[4], V[5], V[6]
+    v7_ = V[7]
+    grpA = (WIN_X[0] + WIN_X[1]) / 2
+    grpB = (WIN_X[2] + WIN_X[3]) / 2
     shots = [
+        (v0["lines"][3]["t0"] - 0.3, v0["lines"][3]["t1"] - 0.2, (bx + grpA + 1.1, BUS_Y - 5.4, 2.95), (bx + grpA, BUS_Y, 2.65), 40),
+        (v2["lines"][3]["t0"] - 0.3, v2["lines"][3]["t1"] - 0.2, (bx + grpB + 1.1, BUS_Y - 5.4, 2.95), (bx + grpB, BUS_Y, 2.65), 40),
+        (v7_["lines"][1]["t0"] - 0.3, v7_["lines"][1]["t1"] - 0.1, (bx + grpA + 1.0, BUS_Y - 5.0, 2.9), (bx + grpA, BUS_Y, 2.65), 40),
+        (v7_["lines"][2]["t0"] - 0.1, v7_["lines"][2]["t1"] - 0.1, (bx + grpB + 1.0, BUS_Y - 5.0, 2.9), (bx + grpB, BUS_Y, 2.65), 40),
+        (v7_["lines"][3]["t0"] - 0.1, v7_["lines"][3]["t1"] - 0.3, (bx + DRV_X + 1.4, BUS_Y - 4.6, 2.95), (bx + DRV_X - 0.1, BUS_Y - 0.4, 2.6), 38),
         (v0["lines"][1]["t0"] - 0.2, v0["lines"][2]["t1"] - 0.2, (bx + 4.4, BUS_Y + -6.2, 0.9), (bx + 2.0, BUS_Y + -1.3, 0.85), 30),
         (v1["start"] - 0.45, v1["end"] - 0.45, (bx + 13.0, BUS_Y + -1.2, 2.3), (bx + 3.0, BUS_Y + -0.1, 2.0), 38, True),
         (v2["lines"][1]["t0"] - 0.2, v2["lines"][2]["t1"] - 0.2, (bx + 10.0, BUS_Y + -8.0, 2.0), (bx + 3.2, BUS_Y + -0.4, 1.7), 32),
@@ -1097,6 +1191,106 @@ def in_front_view(t):
     return V[1]["start"] - 0.45 <= t < V[2]["start"] - 0.45
 
 
+SING = sorted((c["t"], c["d"]) for v in V for ln in v["lines"] for c in ln["chunks"])
+SING_T = [x[0] for x in SING]
+
+
+def sing_open(t, amp):
+    i = bisect.bisect_right(SING_T, t) - 1
+    if i < 0:
+        return 0.0
+    c0, d = SING[i]
+    k = (t - c0) / max(0.13, d * 0.85)
+    if k >= 1:
+        return 0.0
+    return amp * math.sin(math.pi * k) ** 0.7
+
+
+LID_OPEN, LID_HAPPY, LID_SHUT = -1.5, 0.55, 1.68
+
+
+def bake_face(ch, name, sing_amp=0.9, seed=0, force_happy_after=None):
+    def happy(t):
+        if force_happy_after is not None and t > force_happy_after:
+            return True
+        return is_happy(name.split("_")[0], t)
+
+    def lid(t):
+        if happy(t):
+            return LID_HAPPY
+        ph = (t + seed * 0.9) % 3.9
+        if ph < 0.14:
+            return lerp(LID_OPEN, LID_SHUT, math.sin(math.pi * ph / 0.14))
+        return LID_OPEN
+
+    for ld in ch["lids"]:
+        bake_vec(ld, "rotation_euler", lambda t: (lid(t), 0, 0))
+    bake_vec(ch["brows"], "location", lambda t: (0, 0, 0.03 if happy(t) else 0.0))
+    if ch.get("mouth") is not None:
+        def mopen(t):
+            o = sing_open(t, sing_amp)
+            base = 0.32 if happy(t) else 0.06
+            return (1.0 + 0.15 * o, 0.4, max(base, 0.1 + o))
+        bake_vec(ch["mouth"], "scale", mopen)
+
+
+def verse_w(t, vi):
+    v = V[vi]
+    return smooth(v["start"] - 0.2, v["start"] + 0.3, t) * (1 - smooth(v["end"] - 0.5, v["end"], t))
+
+
+def pop_env(t, vi, length=0.4):
+    p, age = last_pop(t, vi, length)
+    return math.sin(math.pi * age / length) if p is not None else 0.0
+
+
+def arm_pose(t, name, s):
+    """returns (forward, outward) angles in radians for arm on side s (-1 left, +1 right)"""
+    beat = t / BEAT
+    if name == "bear":
+        F, A = 1.25, 0.12 + 0.04 * math.sin(math.pi * beat)  # hands on the wheel
+    else:
+        F, A = 0.15 + 0.05 * bounce(t), 0.28 + 0.08 * math.sin(math.pi * beat + s)
+    best = (F, A)
+    for vi in range(8):
+        w = verse_w(t, vi)
+        if w <= 0:
+            continue
+        if name == "bear" and vi not in (6, 7):
+            continue
+        if vi == 0:   # rolling arms "くるくる"
+            g = (1.15 + 0.3 * math.sin(2 * math.pi * beat + s * 1.57), 0.35 + 0.2 * math.cos(2 * math.pi * beat + s * 1.57))
+        elif vi == 1:  # one arm swings like a wiper
+            g = (0.35, 2.3 + 0.55 * math.sin(math.pi * beat)) if s == 1 else (0.2, 0.3)
+        elif vi == 2:  # push the horn
+            g = (0.3 + 1.2 * pop_env(t, 2), 0.25)
+        elif vi == 3:  # arms open on the door "pshh"
+            g = (0.25, 0.3 + 1.3 * pop_env(t, 3, 0.5))
+        elif vi == 4:  # "stop!" hand up
+            g = (0.35, 2.6) if s == 1 else (0.2, 0.3)
+        elif vi == 5:  # flap like a chick
+            g = (0.2, 0.7 + 0.6 * abs(math.sin(2 * math.pi * beat)))
+        elif vi == 6:  # wave
+            g = (0.3, 2.4 + 0.35 * math.sin(t * 12)) if s == 1 else ((1.25, 0.12) if name == "bear" else (0.2, 0.3))
+        else:          # everybody: hands up and sway
+            g = (0.3, 2.3 + 0.3 * math.sin(math.pi * beat + (s > 0) * math.pi))
+        best = (lerp(best[0], g[0], w), lerp(best[1], g[1], w))
+    return best
+
+
+def bake_arms(ch, name, walker_go=None):
+    for s, sh in zip((-1, 1), ch["arms"]):
+        def rot(t, s=s):
+            if walker_go is not None:
+                t_go, t_in = walker_go
+                k = smooth(t_go - 0.3, t_go, t) * (1 - smooth(t_in - 0.3, t_in, t))
+                F, A = 0.2, lerp(0.3 + 0.08 * math.sin(t * 3 + s), 2.2 + 0.4 * math.sin(t * 12 + s), k)
+            else:
+                F, A = arm_pose(t, name, s)
+            return (-F, -s * A, 0)
+        bake_vec(sh, "rotation_euler", rot)
+
+
 for i, name in enumerate(["rabbit", "chick", "cat", "pig", "bear"]):
     ch = CHAR[name]
     base = ch["root"].location.copy()
@@ -1117,12 +1311,8 @@ for i, name in enumerate(["rabbit", "chick", "cat", "pig", "bear"]):
         return (0, tilt, yaw)
 
     bake_vec(ch["head"], "rotation_euler", rot_fn)
-    for e in ch["eyes"]:
-        def eye_fn(t, name=name):
-            blink = (t + len(name) * 0.7) % 3.7 < 0.1
-            z = 0.28 if is_happy(name, t) else (0.15 if blink else 1.0)
-            return (1, 1, z)
-        bake_vec(e, "scale", eye_fn)
+    bake_face(ch, name, sing_amp=0.85 + 0.03 * i, seed=i)
+    bake_arms(ch, name)
 
 
 def bear_wave(t):
@@ -1132,7 +1322,6 @@ def bear_wave(t):
     return (0, lerp(0.0, -2.4 + a, w), 0)
 
 
-bake_vec(CHAR["bear"]["shoulder"], "rotation_euler", bear_wave)
 
 
 # cat & pig: wait at the stop, hop into the door, then appear in their windows
@@ -1166,9 +1355,8 @@ for key, (home, t_go, t_in) in walk_specs.items():
     bake_vec(root, "scale", lambda t, t_go=t_go, t_in=t_in: tuple([1 - 0.5 * smooth(0.75, 1, smooth(t_go, t_in, t))] * 3))
     bake_vec(root, "hide_render", lambda t, t_in=t_in: (1.0 if (t > t_in + 0.05 or t < V[2]["start"] or t > V[4]["start"] + 3) else 0.0,), n=1, interp="CONSTANT")
     bake_vec(root, "rotation_euler", lambda t, t_go=t_go: (0, 0, 0.35 if t < t_go else -0.6))
-    # their face looks happy once they start hopping
-    for e in CHAR[key]["eyes"]:
-        bake_vec(e, "scale", lambda t, t_go=t_go: (1, 1, 0.28 if t > t_go else 1.0))
+    bake_face(CHAR[key], key, sing_amp=0.9, seed=len(key), force_happy_after=t_go)
+    bake_arms(CHAR[key], key, walker_go=(t_go, t_in))
 
 # hide_render on parents does not hide children in Cycles, so drive every child object too
 def propagate_hide(root):
@@ -1293,7 +1481,7 @@ for i, (a, b, c) in enumerate(zip(srgb("#cfeaff"), srgb("#c3cfdf"), srgb("#ffd9c
 # ------------------------------------------------------------------ render settings
 r = scene.render
 r.engine = "CYCLES"
-r.resolution_x, r.resolution_y = 960, 540
+r.resolution_x, r.resolution_y = 1280, 720
 r.resolution_percentage = 100
 r.use_persistent_data = True
 r.image_settings.file_format = "PNG"
@@ -1302,15 +1490,17 @@ r.use_overwrite = False
 r.use_placeholder = True
 cy = scene.cycles
 cy.device = "CPU"
-cy.samples = 8
-cy.adaptive_threshold = 0.08
+cy.samples = 24
+cy.adaptive_threshold = 0.035
 cy.use_denoising = True
 cy.denoiser = "OPENIMAGEDENOISE"
-cy.max_bounces = 2
-cy.diffuse_bounces = 1
-cy.glossy_bounces = 1
+cy.max_bounces = 4
+cy.diffuse_bounces = 2
+cy.glossy_bounces = 2
 cy.transmission_bounces = 1
-cy.transparent_max_bounces = 4
+cy.transparent_max_bounces = 8
+r.use_motion_blur = True
+r.motion_blur_shutter = 0.35
 cy.caustics_reflective = False
 cy.caustics_refractive = False
 cy.blur_glossy = 1.0
@@ -1318,6 +1508,247 @@ scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
 scene.view_settings.exposure = -0.35
 
+
+# ================================================================== HQ PASS
+def _principled(m):
+    return m.node_tree.nodes.get("Principled BSDF")
+
+
+def detail(m, scale=8.0, var=0.12, bump=0.2, detail_=6.0, dark=0.75, coords="Object"):
+    """noise-driven colour variation + bump, for a less 'plastic' CG look"""
+    if m is None or not m.use_nodes or _principled(m) is None or "detailed" in m:
+        return
+    m["detailed"] = 1
+    nt_ = m.node_tree
+    b = _principled(m)
+    base = tuple(b.inputs["Base Color"].default_value)
+    tc_ = nt_.nodes.new("ShaderNodeTexCoord")
+    nz = nt_.nodes.new("ShaderNodeTexNoise")
+    nz.inputs["Scale"].default_value = scale
+    nz.inputs["Detail"].default_value = detail_
+    nt_.links.new(tc_.outputs[coords], nz.inputs["Vector"])
+    rmp = nt_.nodes.new("ShaderNodeValToRGB")
+    rmp.color_ramp.elements[0].position = 0.3
+    rmp.color_ramp.elements[0].color = (base[0] * dark, base[1] * dark, base[2] * dark, 1)
+    rmp.color_ramp.elements[1].position = 0.75
+    rmp.color_ramp.elements[1].color = (min(1, base[0] * (1 + var)), min(1, base[1] * (1 + var)), min(1, base[2] * (1 + var)), 1)
+    nt_.links.new(nz.outputs["Fac"], rmp.inputs[0])
+    if not b.inputs["Base Color"].is_linked:
+        mixc = nt_.nodes.new("ShaderNodeMix"); mixc.data_type = "RGBA"
+        mixc.inputs[0].default_value = min(1.0, var * 4)
+        mixc.inputs[6].default_value = base
+        nt_.links.new(rmp.outputs[0], mixc.inputs[7])
+        nt_.links.new(mixc.outputs[2], b.inputs["Base Color"])
+    if bump > 0:
+        bp = nt_.nodes.new("ShaderNodeBump")
+        bp.inputs["Strength"].default_value = bump
+        bp.inputs["Distance"].default_value = 0.05
+        nt_.links.new(nz.outputs["Fac"], bp.inputs["Height"])
+        nt_.links.new(bp.outputs["Normal"], b.inputs["Normal"])
+
+
+def brick(m, c1, c2, mortar, scale=1.6):
+    nt_ = m.node_tree
+    b = _principled(m)
+    tc_ = nt_.nodes.new("ShaderNodeTexCoord")
+    br = nt_.nodes.new("ShaderNodeTexBrick")
+    br.inputs["Color1"].default_value = (*srgb(c1), 1)
+    br.inputs["Color2"].default_value = (*srgb(c2), 1)
+    br.inputs["Mortar"].default_value = (*srgb(mortar), 1)
+    br.inputs["Scale"].default_value = scale
+    br.inputs["Mortar Size"].default_value = 0.012
+    br.inputs["Brick Width"].default_value = 0.6
+    br.inputs["Row Height"].default_value = 0.3
+    nt_.links.new(tc_.outputs["Object"], br.inputs["Vector"])
+    nt_.links.new(br.outputs["Color"], b.inputs["Base Color"])
+    bp = nt_.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.25
+    nt_.links.new(br.outputs["Fac"], bp.inputs["Height"])
+    nt_.links.new(bp.outputs["Normal"], b.inputs["Normal"])
+    m["detailed"] = 1
+
+
+MATS = bpy.data.materials
+# bus paint: glossy clear-coat like a toy car
+for n in ("BusMint", "Coral", "Yellow", "BusMintDark"):
+    b = _principled(MATS[n]); b.inputs["Coat Weight"].default_value = 0.7; b.inputs["Coat Roughness"].default_value = 0.06
+    b.inputs["Roughness"].default_value = 0.3
+detail(MATS["Grass"], scale=2.5, var=0.18, bump=0.35, dark=0.72)
+detail(MATS["Road"], scale=30, var=0.1, bump=0.25, dark=0.85)
+detail(MATS["Curb"], scale=12, var=0.08, bump=0.15)
+detail(MATS["Trunk"], scale=14, var=0.15, bump=0.5, dark=0.65)
+detail(MATS["Tire"], scale=40, var=0.05, bump=0.2)
+brick(MATS["Sidewalk"], "#efdcc0", "#e2c9a6", "#cdb48f", scale=1.2)
+for n in ("RabbitFur", "ChickFeather", "CatFur", "PigSkin", "BearFur", "Muzzle", "CatLight", "ShirtBlue",
+          "RabbitDress", "CatShirt", "PigOveralls"):
+    if n in MATS:
+        detail(MATS[n], scale=90, var=0.05, bump=0.06, dark=0.9)
+        b = _principled(MATS[n]); b.inputs["Subsurface Weight"].default_value = 0.12
+        b.inputs["Subsurface Radius"].default_value = (0.05, 0.02, 0.01); b.inputs["Subsurface Scale"].default_value = 0.05
+for m in MATS:
+    if m.name.startswith("C#") and "detailed" not in m:
+        hexs = m.name[1:]
+        if hexs in ("#5cc46a", "#4fb35f", "#7bd389"):  # foliage
+            detail(m, scale=5, var=0.22, bump=0.6, dark=0.6)
+        else:  # walls / roofs / props
+            detail(m, scale=18, var=0.06, bump=0.08, dark=0.9)
+cl = _principled(MATS["Cloud"]); cl.inputs["Sheen Weight"].default_value = 0.6; cl.inputs["Subsurface Weight"].default_value = 0.2
+
+# glass in the bus windows (fresnel reflections, mostly see-through)
+glass = bpy.data.materials.new("BusGlass")
+glass.use_nodes = True
+gnt = glass.node_tree; gnt.nodes.clear()
+go = gnt.nodes.new("ShaderNodeOutputMaterial")
+fr = gnt.nodes.new("ShaderNodeLayerWeight"); fr.inputs[0].default_value = 0.25
+tr = gnt.nodes.new("ShaderNodeBsdfTransparent"); tr.inputs[0].default_value = (0.93, 0.98, 1.0, 1)
+gl = gnt.nodes.new("ShaderNodeBsdfGlossy"); gl.inputs["Roughness"].default_value = 0.04
+ms = gnt.nodes.new("ShaderNodeMixShader")
+mth = gnt.nodes.new("ShaderNodeMath"); mth.operation = "MULTIPLY_ADD"; mth.inputs[1].default_value = 0.6; mth.inputs[2].default_value = 0.06
+gnt.links.new(fr.outputs["Fresnel"], mth.inputs[0]); gnt.links.new(mth.outputs[0], ms.inputs[0])
+gnt.links.new(tr.outputs[0], ms.inputs[1]); gnt.links.new(gl.outputs[0], ms.inputs[2]); gnt.links.new(ms.outputs[0], go.inputs[0])
+glass.blend_method = "BLEND"
+for i, x in enumerate(WIN_X):
+    for side in (-1, 1):
+        box(f"Glass{i}{side}", C_BUS, (0.74, 0.015, WIN_Z1 - WIN_Z0 - 0.06), (x, side * (Wd / 2 - 0.06), (WIN_Z0 + WIN_Z1) / 2), glass, parent=BUS_BODY)
+box("GlassDrv", C_BUS, (0.82, 0.015, 1.08), (DRV_X, -(Wd / 2 - 0.06), 2.65), glass, parent=BUS_BODY)
+box("GlassShield", C_BUS, (0.015, 1.86, 1.06), (FRONT_X - 0.12, 0, 2.67), glass, parent=BUS_BODY)
+
+# ---------------- CC0 photo textures (Poly Haven) for road, sidewalk, lawn
+CC0 = os.path.join(ROOT, "assets", "cc0")
+
+
+def pbr(m, tag, scale):
+    nt_ = m.node_tree
+    for n in list(nt_.nodes):
+        if n.type not in ("BSDF_PRINCIPLED", "OUTPUT_MATERIAL"):
+            nt_.nodes.remove(n)
+    b = _principled(m)
+    tc_ = nt_.nodes.new("ShaderNodeTexCoord")
+    mp = nt_.nodes.new("ShaderNodeMapping"); mp.inputs["Scale"].default_value = (scale, scale, scale)
+    nt_.links.new(tc_.outputs["Object"], mp.inputs["Vector"])
+
+    def img(kind, non_color):
+        path = os.path.join(CC0, f"{tag}_{kind}_1k.jpg")
+        n = nt_.nodes.new("ShaderNodeTexImage")
+        n.image = bpy.data.images.load(path, check_existing=True)
+        if non_color:
+            n.image.colorspace_settings.name = "Non-Color"
+        nt_.links.new(mp.outputs["Vector"], n.inputs["Vector"])
+        return n
+    d = img("diff", False)
+    hsv = nt_.nodes.new("ShaderNodeHueSaturation"); hsv.inputs["Saturation"].default_value = 1.15; hsv.inputs["Value"].default_value = 1.1
+    nt_.links.new(d.outputs["Color"], hsv.inputs["Color"]); nt_.links.new(hsv.outputs["Color"], b.inputs["Base Color"])
+    r_ = img("rough", True); nt_.links.new(r_.outputs["Color"], b.inputs["Roughness"])
+    nm = nt_.nodes.new("ShaderNodeNormalMap"); nm.inputs["Strength"].default_value = 0.8
+    nn = img("nor", True); nt_.links.new(nn.outputs["Color"], nm.inputs["Color"]); nt_.links.new(nm.outputs["Normal"], b.inputs["Normal"])
+    m["detailed"] = 1
+
+
+if os.path.isdir(CC0):
+    pbr(MATS["Road"], "asphalt", 0.35)
+    pbr(MATS["Sidewalk"], "pavers", 0.6)
+    pbr(MATS["Grass"], "grass", 0.4)
+
+# ---------------- town detail
+random.seed(21)
+C_DET = new_coll("TownDetail")
+C_TUFT = new_coll("Tuft", C_PROTO)
+gm = MATS["C#4fb35f"] if "C#4fb35f" in MATS else srgb_mat("#4fb35f")
+for k in range(7):
+    a = k / 7 * 2 * math.pi
+    cylinder(f"Blade{k}", C_TUFT, 0.04, 0.38 + 0.15 * (k % 3), (0.06 * math.cos(a), 0.06 * math.sin(a), 0.2), gm, rot=(0.35 * math.sin(a), 0.35 * math.cos(a), 0), r2=0.0, seg=5)
+C_FLOW = []
+for fi, fc in enumerate(["#ff6b6b", "#ffd93d", "#ff9ff3", "#ffffff", "#c77dff"]):
+    c = new_coll(f"Flower{fi}", C_PROTO)
+    cylinder(f"Stem{fi}", c, 0.015, 0.35, (0, 0, 0.17), gm, seg=6)
+    pm = srgb_mat(fc)
+    for k in range(5):
+        a = k / 5 * 2 * math.pi
+        sphere(f"Pet{fi}{k}", c, 0.06, (0.06 * math.cos(a), 0.06 * math.sin(a), 0.36), pm, scale=(1, 1, 0.4), seg=10, rings=5)
+    sphere(f"FC{fi}", c, 0.04, (0, 0, 0.37), M["yellow"], seg=10, rings=5)
+    C_FLOW.append(c)
+
+
+def det_inst(coll_src, loc, rz=0.0, s_=1.0):
+    o = bpy.data.objects.new(coll_src.name + "_i", None)
+    o.instance_type = "COLLECTION"; o.instance_collection = coll_src
+    o.location = loc; o.rotation_euler = (0, 0, rz); o.scale = (s_, s_, s_)
+    return link(o, C_DET)
+
+
+x_lo, x_hi = -60, X_END
+for _ in range(9000):
+    x = random.uniform(x_lo, x_hi)
+    side = random.choice((-1, 1))
+    y = side * random.uniform(8.3, 14.0 if side < 0 else 10.8)
+    if random.random() < 0.18:
+        det_inst(random.choice(C_FLOW), (x, y, 0), random.random() * 6, 0.8 + random.random() * 0.6)
+    else:
+        det_inst(C_TUFT, (x, y, 0), random.random() * 6, 0.7 + random.random() * 0.8)
+
+# picket fence along the front yards
+C_FENCE = new_coll("Fence", C_PROTO)
+fm = mat("FenceWhite", srgb("#fbfaf5"), 0.5)
+for k in range(6):
+    box(f"Picket{k}", C_FENCE, (0.12, 0.05, 0.9), (k * 0.4 - 1.0, 0, 0.45), fm, bevel=0.03)
+    cylinder(f"PicketTip{k}", C_FENCE, 0.07, 0.12, (k * 0.4 - 1.0, 0, 0.95), fm, r2=0.0, seg=4)
+for zz in (0.3, 0.7):
+    box(f"Rail{zz}", C_FENCE, (2.4, 0.04, 0.08), (0, 0.04, zz), fm)
+x = ROAD_LEN0
+while x < ROAD_LEN1:
+    det_inst(C_FENCE, (x, 8.9, 0))
+    x += 2.4
+
+# street lights
+C_LAMP = new_coll("StreetLamp", C_PROTO)
+cylinder("LampPole", C_LAMP, 0.08, 4.6, (0, 0, 2.3), mat("LampGreen", srgb("#2f5d50"), 0.4), seg=16)
+sphere("LampGlobe", C_LAMP, 0.32, (0, 0, 4.85), mat("LampGlobe", srgb("#fff7d6"), 0.2, emit=0.8), seg=20, rings=10)
+cylinder("LampCap", C_LAMP, 0.36, 0.12, (0, 0, 5.2), mat("LampGreen", srgb("#2f5d50"), 0.4), r2=0.1, seg=16)
+x = ROAD_LEN0
+while x < ROAD_LEN1:
+    det_inst(C_LAMP, (x, 7.7, 0))
+    x += 28
+
+# crosswalk before the traffic light
+for k in range(7):
+    box(f"Zebra{k}", C_DET, (0.55, 1.1, 0.02), (SIG_X - 2.5 + 0, -4.2 + k * 1.4, 0.03), M["line"])
+
+# house prototypes: window frames + chimneys
+for i, hc in enumerate(HOUSES):
+    objs = list(hc.objects)
+    for o in objs:
+        if "Win" in o.name:
+            fr_ = box(o.name + "Frame", hc, (1.2, 0.06, 1.2), (o.location.x, o.location.y + 0.03, o.location.z), fm, bevel=0.04)
+            box(o.name + "Mull", hc, (0.06, 0.12, 1.0), (o.location.x, o.location.y - 0.02, o.location.z), fm)
+            box(o.name + "Mull2", hc, (1.0, 0.12, 0.06), (o.location.x, o.location.y - 0.02, o.location.z), fm)
+        if o.name.endswith("Body"):
+            h_ = o.dimensions.z
+            box(f"H{i}Chimney", hc, (0.6, 0.6, 1.6), (1.2, 0.6, h_ + 1.3), srgb_mat("#b5654f"), bevel=0.05)
+
+# lumpy tree canopies
+tex = bpy.data.textures.new("Leafy", "CLOUDS"); tex.noise_scale = 0.45
+for tcoll in TREES + BUSHES:
+    for o in tcoll.objects:
+        if o.type == "MESH" and any(k in o.name for k in ("Top", "L", "R", "_")) and "Trunk" not in o.name and "BF" not in o.name:
+            sd = o.modifiers.new("sub", "SUBSURF"); sd.levels = 1; sd.render_levels = 1
+            dp = o.modifiers.new("leafy", "DISPLACE"); dp.texture = tex; dp.strength = 0.22; dp.mid_level = 0.5
+
+# ---------------- sky light: physical sky for natural fill (camera still sees the stylised gradient)
+skyn = nt.nodes.new("ShaderNodeTexEnvironment")
+skyn.image = bpy.data.images.load(os.path.join(ROOT, "assets", "cc0", "sky_2k.hdr"))
+skyb = nt.nodes.new("ShaderNodeBackground"); skyb.inputs[1].default_value = 0.35  # HDRI fill (photographed sky)
+nt.links.new(skyn.outputs[0], skyb.inputs[0])
+addsh = nt.nodes.new("ShaderNodeAddShader")
+nt.nodes["FillLight"].inputs[1].default_value = 0.35
+nt.links.new(nt.nodes["FillLight"].outputs[0], addsh.inputs[0]); nt.links.new(skyb.outputs[0], addsh.inputs[1])
+mixs_ = [n for n in nt.nodes if n.type == "MIX_SHADER"][0]
+nt.links.new(addsh.outputs[0], mixs_.inputs[1])
+fl_node = nt.nodes["FillLight"]
+sun_data.angle = math.radians(6)
+
+# ---------------- camera: depth of field + more singing close-ups
+cam_data.dof.use_dof = True
+fc_bake(cam_data, "dof.focus_distance", 0, [(Vector(tg) - Vector(ps)).length for ps, tg, ln in cam_vals])
+fc_bake(cam_data, "dof.aperture_fstop", 0, [lerp(7.0, 2.0, clamp((ln - 31) / 8)) for ps, tg, ln in cam_vals])
 bpy.context.view_layer.layer_collection.children['Prototypes'].exclude = True
 # emissive props glow visually but must not be sampled as lights (rain/confetti particles would explode the light tree)
 for m_ in bpy.data.materials:
