@@ -1,5 +1,5 @@
 from sfxlib import *
-for x in np.arange(A0+.02,A1+.1,np.pi/13):add(x,step(210),.45)
+for x in np.arange(A0+.02,A2-.22,np.pi/13):add(x,step(210),.45)
 add(A2-.17,swp(260,900,.2)*np.sin(np.pi*T(.2)/.2),.3);add(A2+.03,thud(85,.35),.75);add(A2+.1,boing(),.35)
 for x in np.array((2.2,2.5,2.85,3.2,3.5))+(C1-4.535):add(x,clack(2600),.09)
 add(C1,clack(1100),.6);add(C1+.02,pop(520,.1),.5);add(C1+.05,boing(620,.45),.2)
