@@ -1,0 +1,17 @@
+node_modules
+ort
+dic
+15.vvm
+st
+ck
+*.mp4
+*.wav
+*.log
+*.jpg
+main.js
+/timing.json
+/q.json
+/script.json
+l.txt
+__pycache__
+package-lock.json
