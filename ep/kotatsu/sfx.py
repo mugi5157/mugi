@@ -1,9 +1,9 @@
 from sfxlib import *
-for x in np.arange(.02,.75,np.pi/13):add(x,step(210),.45)
-add(.8,swp(260,900,.2)*np.sin(np.pi*T(.2)/.2),.3);add(A2+.03,thud(85,.35),.75);add(A2+.1,boing(),.35)
-for x in(2.2,2.5,2.85,3.2,3.5):add(x,clack(2600),.09)
+for x in np.arange(A0+.02,A1+.1,np.pi/13):add(x,step(210),.45)
+add(A2-.17,swp(260,900,.2)*np.sin(np.pi*T(.2)/.2),.3);add(A2+.03,thud(85,.35),.75);add(A2+.1,boing(),.35)
+for x in np.array((2.2,2.5,2.85,3.2,3.5))+(C1-4.535):add(x,clack(2600),.09)
 add(C1,clack(1100),.6);add(C1+.02,pop(520,.1),.5);add(C1+.05,boing(620,.45),.2)
-for x in(5.4,5.72,6.04):add(x,bp(nz(.14),500,2500)*np.sin(np.pi*T(.14)/.14),.3)
+for x in np.array((5.4,5.72,6.04))+(L1-6.202):add(x,bp(nz(.14),500,2500)*np.sin(np.pi*T(.14)/.14),.3)
 for i in range(3):add(L1+.05+i*.16,pop(520+i*120,.1),.45);add(L1+.42+i*.16,squeak(1700+i*250),.2)
 add(L3_-.08,swp(400,1100,.4)*np.sin(np.pi*T(.4)/.4),.2);add(L3_+.36,clack(900),.6)
 add(E0+.25,swipe(.2),.4);add(E0+.34,thud(150,.18),.6);add(E1-.05,pop(420,.12),.5);add(E1+.05,bell(1568,.8),.2);add(E1+.17,bell(2093,.8),.16)
@@ -44,7 +44,7 @@ for k in range(2):add(KE+2.3+(k+1)*np.pi/11-.01,bp(nz(.06),900,5000)*np.exp(-T(.
 # コメントのお願い（途中・最後）
 add(V0,whoosh(.2),.25);add(V1-.05,pop(420,.12),.5);add(V1+.02,bell(1318,.6),.18);add(V1+.14,bell(1760,.7),.18)
 add(V2+.1,boing(300,.5),.25);add(V4+.1,thud(90,.25),.85)
-add(Z0,pop(420,.12),.5);add(Z0+.08,bell(1568,.7),.18)
-for x in np.arange(Z1+.05,Z3-.05,.11):add(x,clack(700),.3)
-add(Z3,bp(nz(.3),300,2200)*np.sin(np.pi*T(.3)/.3),.45);add(ZE+.16,bp(nz(.14),300,2500)*np.linspace(.2,1,int(.14*SR)),.5);add(ZE+.3,clack(1000),.95);add(ZE+.3,thud(85,.28),1.0)
+add(KE+2.72,pop(420,.12),.4)
+# 冒頭（ループの頭）: ふすまが開いて、すぐ閉められる
+add(Y1,bp(nz(.3),300,2200)*np.sin(np.pi*T(.3)/.3),.45);add(YE-.03,bp(nz(.14),300,2500)*np.linspace(.2,1,int(.14*SR)),.5);add(YE+.1,clack(1000),.9);add(YE+.1,thud(85,.28),.9)
 finish()
