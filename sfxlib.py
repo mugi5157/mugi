@@ -2,7 +2,7 @@
 import numpy as np,wave,json,sys,subprocess
 from scipy.signal import butter,sosfilt,resample_poly
 Q=json.load(open('q.json'));globals().update(Q)
-SR=48000;DUR=Q['KE']+2.95;N=int(DUR*SR);out=np.zeros(N);rng=np.random.default_rng(3)
+SR=48000;DUR=Q.get('END',Q['KE']+2.95);N=int(DUR*SR);out=np.zeros(N);rng=np.random.default_rng(3)
 def add(t,s,g=1):
     i=int(t*SR);e=min(N,i+len(s));out[i:e]+=s[:e-i]*g
 T=lambda d:np.arange(int(d*SR))/SR
